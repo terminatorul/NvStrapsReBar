@@ -1,0 +1,6 @@
+#if !defined(NV_STRAPS_REBAR_CONFIGURATION_WIZARD_H)
+#define NV_STRAPS_REBAR_CONFIGURATION_WIZARD_H
+
+void runConfigurationWizard();
+
+#endif          // !defined(NV_STRAPS_REBAR_CONFIGURATION_WIZARD_H)

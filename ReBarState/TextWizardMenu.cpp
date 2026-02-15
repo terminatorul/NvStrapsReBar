@@ -1,71 +1,21 @@
-export module TextWizardMenu;
+#include "TextWizardMenu.h"
 
-import std;
-import LocalAppConfig;
-import NvStrapsConfig;
-import DeviceRegistry;
-import DeviceList;
+#include <algorithm>
+#include <cstdint>
+#include <iomanip>
+#include <iostream>
+#include <locale>
+#include <map>
+#include <string>
 
-using std::tuple;
-using std::span;
-using std::optional;
-using std::vector;
-
-export enum class MenuCommand
-{
-    Quit,
-    DiscardQuit,
-    SaveConfiguration,
-    DiscardConfiguration,
-    ShowConfiguration,
-    DiscardPrompt,
-    GlobalEnable,
-    GlobalFallbackEnable,
-    SkipS3Resume,
-    OverrideBarSizeMask,
-    EnableSetupVarCRC,
-    ClearSetupVarCRC,
-    UEFIConfiguration,
-    UEFIBARSizePrompt,
-    PerGPUConfigClear,
-    PerGPUConfig,
-    GPUSelectorByPCIID,
-    GPUSelectorByPCISubsystem,
-    GPUSelectorByPCILocation,
-    GPUVRAMSize,
-    GPUSelectorClear,
-    GPUSelectorExclude,
-
-    DefaultChoice
-};
-
-export enum class MenuType
-{
-    Main,
-    GPUConfig,
-    GPUBARSize,
-    PCIBARSize
-};
-
-export tuple<MenuCommand, unsigned> showMenuPrompt
-    (
-        span<MenuCommand>	  menu,
-        optional<MenuCommand>	  defaultCommand,
-        unsigned short		  defaultValue,
-        bool			  isGlobalEnable,
-        unsigned short		  device,
-        vector<DeviceInfo> const &devices,
-	NvStrapsConfig const	 &config
-    );
-
-export bool runConfirmationPrompt(MenuCommand menuCommand);
-
-module: private;
+#include "LocalAppConfig.h"
+#include "NvStrapsConfig.h"
+#include "DeviceRegistry.h"
+#include "DeviceList.h"
 
 using std::optional;
 using std::nullopt;
 using std::tuple;
-using std::span;
 using std::map;
 using std::vector;
 using std::max_element;
@@ -88,13 +38,9 @@ using std::setfill;
 using std::find;
 using std::get;
 using std::find;
-using std::views::all;
-
-namespace execution = std::execution;
-namespace views = std::ranges::views;
 using namespace std::literals::string_view_literals;
 
-static auto const mainMenuShortcuts = map<wchar_t, MenuCommand>
+auto const mainMenuShortcuts = map<wchar_t, MenuCommand>
 {
     { L'E', MenuCommand::GlobalEnable },
     { L'D', MenuCommand::GlobalEnable },
@@ -111,21 +57,21 @@ static auto const mainMenuShortcuts = map<wchar_t, MenuCommand>
     { L'Q', MenuCommand::Quit }
 };
 
-static auto const gpuMenuShortcuts = map<wchar_t, MenuCommand>
+auto const gpuMenuShortcuts = map<wchar_t, MenuCommand>
 {
     { L'P', MenuCommand::GPUSelectorByPCIID },
     { L'S', MenuCommand::GPUSelectorByPCISubsystem },
     { L'L', MenuCommand::GPUSelectorByPCILocation }
 };
 
-static auto const barSizeMenuShortcuts = map<wchar_t, MenuCommand>
+auto const barSizeMenuShortcuts = map<wchar_t, MenuCommand>
 {
     { L'C', MenuCommand::GPUSelectorClear },
     { L'X', MenuCommand::GPUSelectorExclude },
     { L'O', MenuCommand::OverrideBarSizeMask }
 };
 
-static wchar_t FindMenuShortcut(map<wchar_t, MenuCommand> const &menuShortcuts, MenuCommand menuCommand)
+wchar_t FindMenuShortcut(map<wchar_t, MenuCommand> const &menuShortcuts, MenuCommand menuCommand)
 {
     auto it = find_if(menuShortcuts.cbegin(), menuShortcuts.cend(), [menuCommand](auto const &entry)
         {
@@ -135,9 +81,9 @@ static wchar_t FindMenuShortcut(map<wchar_t, MenuCommand> const &menuShortcuts, 
    return it == menuShortcuts.cend() ? L'\0' : it->first;
 }
 
-static constexpr wchar_t const WCHAR_T_HIGH_BIT_MASK = L'\001' << (sizeof(L'\0') * BYTE_BITSIZE - 1u);
+constexpr wchar_t const WCHAR_T_HIGH_BIT_MASK = L'\001' << (sizeof(L'\0') * BYTE_BITSIZE - 1u);
 
-static wstring showMainMenuEntry(MenuCommand menuCommand, bool isGlobalEnable, vector<DeviceInfo> const &devices, NvStrapsConfig const &config)
+wstring showMainMenuEntry(MenuCommand menuCommand, bool isGlobalEnable, vector<DeviceInfo> const &devices, NvStrapsConfig const &config)
 {
     auto chShortcut = FindMenuShortcut(mainMenuShortcuts, menuCommand);
 
@@ -185,24 +131,21 @@ static wstring showMainMenuEntry(MenuCommand menuCommand, bool isGlobalEnable, v
 	return wstring(1u, chShortcut);
 
     case MenuCommand::PerGPUConfig:
-        if (devices | all)
+        if (!devices.empty())
         {
             wstring commands(1u, L'G');
             wcout << L"\t    Manually configure BAR size for specific GPUs:\n"sv;
 
-#if defined(__clang__)
-	    auto it = max_element(/* execution::par_unseq, */ devices.cbegin(), devices.cend(), [](auto const &left, auto const &right)
-#else
-	    auto it = max_element(execution::par_unseq, devices.cbegin(), devices.cend(), [](auto const &left, auto const &right)
-#endif
+	    auto it = max_element(devices.cbegin(), devices.cend(), [](auto const &left, auto const &right)
 		    {
 			return left.productName.length() < right.productName.length();
 		    });
 
 	    auto maxNameLen = it == devices.cend() ? 0u : it->productName.length();
 
-	    for (auto const &&[index, device]: devices | views::enumerate)
+	    for (size_t index = 0; index < devices.size(); index++)
             {
+		auto const &device = devices[index];
                 wcout << L"\t\t("sv << index + 1u << L"). "sv << setw(maxNameLen) << setfill(L' ') << left << device.productName;
 
 		auto [configPriority, barSizeSelector] = config.lookupBarSize
@@ -258,7 +201,7 @@ static wstring showMainMenuEntry(MenuCommand menuCommand, bool isGlobalEnable, v
             return { };
 
     case MenuCommand::PerGPUConfigClear:
-        if (devices | all)
+        if (!devices.empty())
         {
             wcout << L"\t("sv << chShortcut << L") Clear per-GPU configuration\n"sv;
             return wstring(1u, chShortcut);
@@ -295,7 +238,7 @@ static wstring showMainMenuEntry(MenuCommand menuCommand, bool isGlobalEnable, v
     return { };
 }
 
-static wstring showUEFIReBarMenuEntry(MenuCommand menuCommand)
+wstring showUEFIReBarMenuEntry(MenuCommand menuCommand)
 {
     switch (menuCommand)
     {
@@ -323,7 +266,7 @@ static wstring showUEFIReBarMenuEntry(MenuCommand menuCommand)
     return { };
 }
 
-static wstring showBarSizeMenuEntry(MenuCommand menuCommand, unsigned short device, vector<DeviceInfo> const &devices, NvStrapsConfig const &config)
+wstring showBarSizeMenuEntry(MenuCommand menuCommand, unsigned short device, vector<DeviceInfo> const &devices, NvStrapsConfig const &config)
 {
     auto chShortcut = FindMenuShortcut(barSizeMenuShortcuts, menuCommand);
 
@@ -340,7 +283,7 @@ static wstring showBarSizeMenuEntry(MenuCommand menuCommand, unsigned short devi
     case MenuCommand::OverrideBarSizeMask:
 	if (isTuringGPU(devices[device].deviceID))
 	{
-	    auto &&deviceInfo = devices[device];
+	    auto &deviceInfo = devices[device];
 
 	    if (config.lookupBarSizeMaskOverride(deviceInfo.deviceID, deviceInfo.subsystemVendorID, deviceInfo.subsystemDeviceID, deviceInfo.bus, deviceInfo.device, deviceInfo.function).sizeMaskOverride)
 		wcout << L"\t("sv << chShortcut << L"): Disable"sv;
@@ -369,8 +312,8 @@ static wstring showBarSizeMenuEntry(MenuCommand menuCommand, unsigned short devi
         {
             wstring commands(11u, L'\0');
 
-            for (auto &&[index, ch]: commands | views::enumerate)
-                ch = static_cast<wchar_t>(L'0' + index) | WCHAR_T_HIGH_BIT_MASK;
+            for (size_t index = 0; index < commands.size(); index++)
+                commands[index] = static_cast<wchar_t>(L'0' + index) | WCHAR_T_HIGH_BIT_MASK;
 
             return commands;
         }
@@ -379,7 +322,7 @@ static wstring showBarSizeMenuEntry(MenuCommand menuCommand, unsigned short devi
     return { };
 }
 
-static wstring showGPUConfigurationMenuEntry(MenuCommand menuCommand, unsigned short device, vector<DeviceInfo> const &devices)
+wstring showGPUConfigurationMenuEntry(MenuCommand menuCommand, unsigned short device, vector<DeviceInfo> const &devices)
 {
     auto chShortcut = FindMenuShortcut(gpuMenuShortcuts, menuCommand);
 
@@ -411,7 +354,7 @@ static wstring showGPUConfigurationMenuEntry(MenuCommand menuCommand, unsigned s
     return { };
 }
 
-static wstring showMenuEntry
+wstring showMenuEntry
     (
 	MenuType		  menuType,
 	MenuCommand		  menuCommand,
@@ -439,14 +382,14 @@ static wstring showMenuEntry
     return { };
 }
 
-static bool shortcutMatchesDefaultCommand(wchar_t commandChar, MenuCommand defaultCommand, unsigned short defaultValue)
+bool shortcutMatchesDefaultCommand(wchar_t commandChar, MenuCommand defaultCommand, unsigned short defaultValue)
 {
     auto it = mainMenuShortcuts.find(commandChar);
 
     return it != mainMenuShortcuts.cend() && it->second == defaultCommand;
 }
 
-static bool numericInputMatchesDefaultCommand(unsigned inputValue, MenuCommand defaultCommand, unsigned short defaultValue)
+bool numericInputMatchesDefaultCommand(unsigned inputValue, MenuCommand defaultCommand, unsigned short defaultValue)
 {
     switch (defaultCommand)
     {
@@ -462,7 +405,7 @@ static bool numericInputMatchesDefaultCommand(unsigned inputValue, MenuCommand d
     return false;
 }
 
-static wstring_view getPromptLine(MenuType menuType)
+wstring_view getPromptLine(MenuType menuType)
 {
     switch (menuType)
     {
@@ -482,25 +425,25 @@ static wstring_view getPromptLine(MenuType menuType)
     return L"Input an option"sv;
 }
 
-static locale const &c_locale = locale::classic();
+locale const &c_locale = locale::classic();
 
-static bool isNumeric(wstring const &inputValue)
+bool isNumeric(wstring const &inputValue)
 {
     auto &ctype_facet = use_facet<ctype<wchar_t>>(c_locale);
     auto dataStart = inputValue.data(), dataEnd = inputValue.data() + inputValue.size();
 
     if (ctype_facet.scan_not(ctype_facet.digit, dataStart, dataEnd) == dataEnd)
-        return !!(inputValue | all);
+        return !inputValue.empty();
 
     return false;
 }
 
-static bool hasShortcut(wchar_t input, wstring commands)
+bool hasShortcut(wchar_t input, wstring commands)
 {
     return find(commands.cbegin(), commands.cend(), toupper(input, wcin.getloc())) != commands.cend();
 }
 
-static tuple<optional<MenuCommand>, unsigned> translateInput(MenuType menuType, wstring commands, wstring inputValue, std::vector<DeviceInfo> const& devices)
+tuple<optional<MenuCommand>, unsigned> translateInput(MenuType menuType, wstring commands, wstring inputValue, std::vector<DeviceInfo> const& devices)
 {
     switch (menuType)
     {
@@ -541,13 +484,15 @@ static tuple<optional<MenuCommand>, unsigned> translateInput(MenuType menuType, 
     return { nullopt, 0u };
 }
 
-static tuple<optional<MenuCommand>, unsigned> runInputPrompt(MenuType menuType, wstring const &commands, optional<MenuCommand> defaultCommand, unsigned short defaultValue, std::vector<DeviceInfo> const& devices)
+tuple<optional<MenuCommand>, unsigned> runInputPrompt(MenuType menuType, wstring const &commands, optional<MenuCommand> defaultCommand, unsigned short defaultValue, std::vector<DeviceInfo> const& devices)
 {
     auto promptLine = getPromptLine(menuType);
 
     wcout << promptLine << L" ("sv;
 
-    for (auto [index, commandChar]: commands | views::enumerate)
+    for (size_t index = 0; index < commands.size(); index++)
+    {
+	auto commandChar = commands[index];
         if (menuType != MenuType::Main || commandChar != L'G')      // L'G' - per-GPU configuration, GPU index used instead)
         {
             if (index)
@@ -558,10 +503,10 @@ static tuple<optional<MenuCommand>, unsigned> runInputPrompt(MenuType menuType, 
                 wchar_t ch = commandChar & ~WCHAR_T_HIGH_BIT_MASK;
                 ch -= L'0';
 
-                if (defaultCommand && numericInputMatchesDefaultCommand(unsigned { ch }, *defaultCommand, defaultValue))
-                    wcout << L'[' << to_wstring(unsigned { ch }) << L']';
+                if (defaultCommand && numericInputMatchesDefaultCommand(static_cast<unsigned>(ch), *defaultCommand, defaultValue))
+                    wcout << L'[' << to_wstring(static_cast<unsigned>(ch)) << L']';
                 else
-                    wcout << to_wstring(unsigned { ch });
+                    wcout << to_wstring(static_cast<unsigned>(ch));
             }
             else
                 if (defaultCommand && shortcutMatchesDefaultCommand(commandChar, *defaultCommand, defaultValue))
@@ -569,16 +514,17 @@ static tuple<optional<MenuCommand>, unsigned> runInputPrompt(MenuType menuType, 
                 else
                     wcout << commandChar;
         }
+    }
 
     wcout << L"): "sv;
 
     auto inputValue = wstring { };
     getline(wcin, inputValue);
 
-    while (inputValue | all && std::isspace(*inputValue.cbegin()))
+    while (!inputValue.empty() && std::isspace(*inputValue.cbegin()))
         inputValue.erase(inputValue.cbegin());
 
-    while (inputValue | all && std::isspace(*inputValue.crbegin()))
+    while (!inputValue.empty() && std::isspace(*inputValue.crbegin()))
             inputValue.pop_back();
 
     if (inputValue.empty())
@@ -587,10 +533,10 @@ static tuple<optional<MenuCommand>, unsigned> runInputPrompt(MenuType menuType, 
     return translateInput(menuType, commands, inputValue, devices);
 }
 
-static tuple<MenuCommand, unsigned> showMenu
+tuple<MenuCommand, unsigned> showMenu
     (
         MenuType		       menuType,
-        std::span<MenuCommand>	       menu,
+        std::vector<MenuCommand> const &menu,
         optional<MenuCommand>	       defaultCommand,
         unsigned short		       defaultValue,
         bool			       isGlobalEnable,
@@ -617,12 +563,12 @@ static tuple<MenuCommand, unsigned> showMenu
     return { *get<0u>(responseCmd), get<1u>(responseCmd) };
 }
 
-static MenuType getMenuType(span<MenuCommand> menu)
+MenuType getMenuType(std::vector<MenuCommand> const &menu)
 {
-    if (find(execution::par_unseq, menu.begin(), menu.end(), MenuCommand::GPUVRAMSize) != menu.end())
+    if (find(menu.begin(), menu.end(), MenuCommand::GPUVRAMSize) != menu.end())
         return MenuType::GPUBARSize;
 
-    if (find(execution::par_unseq, menu.begin(), menu.end(), MenuCommand::UEFIBARSizePrompt) != menu.end())
+    if (find(menu.begin(), menu.end(), MenuCommand::UEFIBARSizePrompt) != menu.end())
         return MenuType::PCIBARSize;
 
     if (!menu.empty() && *menu.rbegin() != MenuCommand::Quit && *menu.rbegin() != MenuCommand::DiscardQuit)
@@ -631,7 +577,7 @@ static MenuType getMenuType(span<MenuCommand> menu)
     return MenuType::Main;
 }
 
-static void showMenuHeader(MenuType menuType, unsigned device, vector<DeviceInfo> const &devices)
+void showMenuHeader(MenuType menuType, unsigned device, vector<DeviceInfo> const &devices)
 {
     switch (menuType)
     {
@@ -660,7 +606,7 @@ static void showMenuHeader(MenuType menuType, unsigned device, vector<DeviceInfo
 
 tuple<MenuCommand, unsigned> showMenuPrompt
     (
-        span<MenuCommand>	  menu,
+        std::vector<MenuCommand> const &menu,
         optional<MenuCommand>	  defaultCommand,
         unsigned short		  defaultValue,
         bool			  isGlobalEnable,
@@ -702,16 +648,14 @@ bool runConfirmationPrompt(MenuCommand menuCommand)
 
     getline(wcin, input);
 
-    while (input | all && isspace(*input.begin()))
+    while (!input.empty() && isspace(*input.begin()))
 	input.erase(input.begin());
 
-    while (input | all && isspace(*input.rbegin()))
+    while (!input.empty() && isspace(*input.rbegin()))
 	input.resize(input.size() - 1u);
 
     for (auto &ch: input)
 	ch = toupper(ch, wcin.getloc());
 
-    return input | all && L"YES"sv.starts_with(input);
+    return !input.empty() && wstring_view(L"YES").substr(0, input.size()) == input;
 }
-
-// vim:ft=cpp

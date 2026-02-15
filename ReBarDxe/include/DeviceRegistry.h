@@ -6,9 +6,14 @@
 # include <Uefi.h>
 #else
 # if defined(__cplusplus) && !defined(NVSTRAPS_DXE_DRIVER)
-import NvStraps.WinAPI;
+#  include "LocalAppConfig.h"
 # else
-#  include <windef.h>
+#  if defined(WINDOWS) || defined(_WINDOWS) || defined(_WIN64) || defined(_WIN32)
+#   include <windef.h>
+#  else
+#   include <stdint.h>
+    typedef uint16_t UINT16;
+#  endif
 # endif
 #endif
 
@@ -19,7 +24,7 @@ import NvStraps.WinAPI;
 // From PSTRAPS documentation in envytools:
 // https://envytools.readthedocs.io/en/latest/hw/io/pstraps.html
 #if defined(__cplusplus) && !defined(NVSTRAPS_DXE_DRIVER)
-    extern constexpr
+    inline constexpr
 #else
     static
 #endif

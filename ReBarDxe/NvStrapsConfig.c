@@ -139,10 +139,10 @@ void NvStrapsConfig_Clear(NvStrapsConfig *config)
 
 static unsigned NvStrapsConfig_BufferSize(NvStrapsConfig const *config)
 {
-    return NV_STRAPS_HEADER_SIZE
-        + BYTE_SIZE + config->nGPUSelector * GPU_SELECTOR_SIZE
-        + BYTE_SIZE + config->nGPUConfig * GPU_CONFIG_SIZE
-        + BYTE_SIZE + config->nBridgeConfig * BRIDGE_CONFIG_SIZE;
+    return (unsigned)(NV_STRAPS_HEADER_SIZE)
+        + (unsigned)(BYTE_SIZE) + config->nGPUSelector * (unsigned)(GPU_SELECTOR_SIZE)
+        + (unsigned)(BYTE_SIZE) + config->nGPUConfig * (unsigned)(GPU_CONFIG_SIZE)
+        + (unsigned)(BYTE_SIZE) + config->nBridgeConfig * (unsigned)(BRIDGE_CONFIG_SIZE);
 }
 
 static void NvStrapsConfig_Load(BYTE const *buffer, unsigned size, NvStrapsConfig *config)

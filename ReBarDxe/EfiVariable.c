@@ -12,6 +12,9 @@
 #  include <errhandlingapi.h>
 # else
 #  include <errno.h>
+#  include <stdio.h>
+#  include <sys/ioctl.h>
+#  include <linux/fs.h>
 # endif
 #endif
 
@@ -35,7 +38,7 @@ void fillFilePath(char *filePath, char const *name)
 {
     unsigned i;
 
-    for (i = 0u; i < ARRAY_SIZE(variablePath; i++))
+    for (i = 0u; i < ARRAY_SIZE(variablePath) - 1u; i++)
         filePath[i] = variablePath[i];
 
     for (unsigned j = 0u; j < MAX_VARIABLE_NAME_LENGTH && name[j]; j++)
@@ -99,15 +102,20 @@ ERROR_CODE ReadEfiVariable(char const *name, BYTE *buffer, uint_least32_t *size)
     fillFilePath(filePath, name);
 
     FILE *file = fopen(filePath, "rb");
-    ERROR_CODE result = 0
+    ERROR_CODE result = 0;
 
     if (file)
     {
         do
         {
-            if (fseek(file, DWORD_SIZE, SEEK_CUR))
+            // efivarfs does not support seeking, so read and discard the 4-byte attributes prefix
+            uint_least32_t attr;
+
+            errno = 0;
+
+            if (fread(&attr, DWORD_SIZE, 1u, file) != 1)
             {
-                result = errno;
+                result = errno ? errno : EIO;
                 break;
             }
 
@@ -120,30 +128,11 @@ ERROR_CODE ReadEfiVariable(char const *name, BYTE *buffer, uint_least32_t *size)
                 break;
             }
 
-            off_t pos = ftello(file);
+            // check for truncation by trying to read one more byte
+            uint_least8_t extra;
 
-            if (pos < 0)
-            {
-                result = errno;
-                break;
-            }
-
-            if (fseek(file, 0, SEEK_END))
-            {
-                result = errno;
-                break;
-            }
-
-            off_t new_pos = ftello(file);
-
-            if (new_pos < 0)
-            {
-                result = errno;
-                break;
-            }
-
-            if (pos != new_pos)
-                result = EOVERFLOW;     // content truncated
+            if (fread(&extra, 1u, 1u, file) == 1)
+                result = EOVERFLOW;
         }
         while (false);
 
@@ -152,7 +141,7 @@ ERROR_CODE ReadEfiVariable(char const *name, BYTE *buffer, uint_least32_t *size)
     else
         *size = 0, result = errno == ENOENT ? 0 : errno;
 
-    return errno;
+    return result;
 #endif
 }
 
@@ -178,7 +167,7 @@ ERROR_CODE WriteEfiVariable(char const name[MAX_VARIABLE_NAME_LENGTH], BYTE /* c
     fillFilePath(filePath, name);
 
     FILE *file = fopen(filePath, "rb");
-    ERROR_CODE result = 0
+    ERROR_CODE result = 0;
 
     if (file)
     {
@@ -193,7 +182,7 @@ ERROR_CODE WriteEfiVariable(char const name[MAX_VARIABLE_NAME_LENGTH], BYTE /* c
     	if (remove(filePath))
             return errno;
     }
-    else
+    else if (errno != ENOENT)
         return errno;
 
     file = fopen(filePath, "wb");
@@ -201,7 +190,7 @@ ERROR_CODE WriteEfiVariable(char const name[MAX_VARIABLE_NAME_LENGTH], BYTE /* c
     if (!file)
         return errno;
 
-    errno_t result = 0;
+    result = 0;
 
     do
     {

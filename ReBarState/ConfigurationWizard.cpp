@@ -1,25 +1,25 @@
-export module ConfigurationWizard;
+#include "ConfigurationWizard.h"
 
-import std;
+#include <algorithm>
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <system_error>
+#include <tuple>
+#include <vector>
 
-import NvStraps.WinAPI;
-import LocalAppConfig;
-import StatusVar;
-import DeviceRegistry;
-import WinApiError;
-import DeviceList;
-import NvStrapsConfig;
-import TextWizardPage;
-import TextWizardMenu;
-
-export void runConfigurationWizard();
-
-module: private;
+#include "LocalAppConfig.h"
+#include "StatusVar.h"
+#include "DeviceRegistry.h"
+#include "PlatformError.h"
+#include "DeviceList.h"
+#include "NvStrapsConfig.h"
+#include "TextWizardPage.h"
+#include "TextWizardMenu.h"
 
 using std::uint_least8_t;
 using std::uint_least32_t;
 using std::uint_least64_t;
-using std::span;
 using std::begin;
 using std::end;
 using std::tuple;
@@ -30,8 +30,6 @@ using std::to_wstring;
 using std::runtime_error;
 using std::system_error;
 using namespace std::literals::string_literals;
-
-namespace ranges = std::ranges;
 
 MenuCommand
     GPUConfigMenu[] =
@@ -56,7 +54,7 @@ MenuCommand
     MenuCommand::DefaultChoice
 };
 
-static vector<MenuCommand> buildConfigurationMenu(NvStrapsConfig const &nvStrapsConfig, bool isDirty)
+vector<MenuCommand> buildConfigurationMenu(NvStrapsConfig const &nvStrapsConfig, bool isDirty)
 {
     auto configMenu = vector<MenuCommand>
     {
@@ -81,13 +79,13 @@ static vector<MenuCommand> buildConfigurationMenu(NvStrapsConfig const &nvStraps
         configMenu.push_back(MenuCommand::Quit);
 
     if (!nvStrapsConfig.hasSetupVarCRC())
-	if (auto it = ranges::find(configMenu, MenuCommand::ClearSetupVarCRC); it != configMenu.end())
+	if (auto it = std::find(configMenu.begin(), configMenu.end(), MenuCommand::ClearSetupVarCRC); it != configMenu.end())
 	    configMenu.erase(it);
 
     return configMenu;
 }
 
-static span<MenuCommand> selectCurrentMenu(MenuType menuType, NvStrapsConfig &nvStrapsConfig, unsigned selectedDevice, vector<DeviceInfo> const &deviceList)
+vector<MenuCommand> selectCurrentMenu(MenuType menuType, NvStrapsConfig &nvStrapsConfig, unsigned selectedDevice, vector<DeviceInfo> const &deviceList)
 {
     static auto mainMenu = vector<MenuCommand> { };
     static auto barSizeMenu = vector<MenuCommand> { begin(GPUBarSizePrompt), end(GPUBarSizePrompt) };
@@ -99,7 +97,7 @@ static span<MenuCommand> selectCurrentMenu(MenuType menuType, NvStrapsConfig &nv
         return mainMenu;
 
     case MenuType::GPUConfig:
-        return GPUConfigMenu;
+        return { std::begin(GPUConfigMenu), std::end(GPUConfigMenu) };
 
     case MenuType::GPUBARSize:
 	if (isTuringGPU(deviceList[selectedDevice].deviceID))
@@ -114,13 +112,13 @@ static span<MenuCommand> selectCurrentMenu(MenuType menuType, NvStrapsConfig &nv
         return barSizeMenu;
 
     case MenuType::PCIBARSize:
-        return ReBarUEFIMenu;
+        return { std::begin(ReBarUEFIMenu), std::end(ReBarUEFIMenu) };
     }
 
     return mainMenu;
 }
 
-static tuple<MenuCommand, unsigned> getDefaultCommand(MenuType menuType, NvStrapsConfig const &nvStrapsConfig, vector<DeviceInfo> const &deviceList)
+tuple<MenuCommand, unsigned> getDefaultCommand(MenuType menuType, NvStrapsConfig const &nvStrapsConfig, vector<DeviceInfo> const &deviceList)
 {
     switch (menuType)
     {
@@ -136,7 +134,7 @@ static tuple<MenuCommand, unsigned> getDefaultCommand(MenuType menuType, NvStrap
     return { MenuCommand::DefaultChoice, 0u };
 }
 
-static bool setGPUBarSize(NvStrapsConfig &nvStrapsConfig, uint_least8_t barSizeSelector, unsigned selectedDevice, MenuCommand deviceSelector, vector<DeviceInfo> const &deviceList)
+bool setGPUBarSize(NvStrapsConfig &nvStrapsConfig, uint_least8_t barSizeSelector, unsigned selectedDevice, MenuCommand deviceSelector, vector<DeviceInfo> const &deviceList)
 {
     auto configured = false;
     auto const &device = deviceList[selectedDevice];
@@ -162,7 +160,7 @@ static bool setGPUBarSize(NvStrapsConfig &nvStrapsConfig, uint_least8_t barSizeS
     return configured;
 }
 
-static bool setGPUBarSizeMaskOverride(NvStrapsConfig &nvStrapsConfig, bool maskOverride, unsigned selectedDevice, MenuCommand deviceSelector, vector<DeviceInfo> const &deviceList)
+bool setGPUBarSizeMaskOverride(NvStrapsConfig &nvStrapsConfig, bool maskOverride, unsigned selectedDevice, MenuCommand deviceSelector, vector<DeviceInfo> const &deviceList)
 {
     auto configured = false;
     auto const &device = deviceList[selectedDevice];
@@ -188,7 +186,7 @@ static bool setGPUBarSizeMaskOverride(NvStrapsConfig &nvStrapsConfig, bool maskO
     return configured;
 }
 
-static bool clearGPUBarSize(NvStrapsConfig &nvStrapsConfig, unsigned selectedDevice, MenuCommand deviceSelector, vector<DeviceInfo> const &deviceList)
+bool clearGPUBarSize(NvStrapsConfig &nvStrapsConfig, unsigned selectedDevice, MenuCommand deviceSelector, vector<DeviceInfo> const &deviceList)
 {
     auto configured = false;
     auto const &device = deviceList[selectedDevice];
@@ -214,7 +212,7 @@ static bool clearGPUBarSize(NvStrapsConfig &nvStrapsConfig, unsigned selectedDev
     return configured;
 }
 
-static void setConfigDirtyOnMismatch(vector<DeviceInfo> const &deviceList, NvStrapsConfig &config)
+void setConfigDirtyOnMismatch(vector<DeviceInfo> const &deviceList, NvStrapsConfig &config)
 {
     auto errorCode = ERROR_CODE { };
     auto statusVar = ReadStatusVar(&errorCode);
@@ -236,7 +234,7 @@ static void setConfigDirtyOnMismatch(vector<DeviceInfo> const &deviceList, NvStr
 
 	if (!!priority && barSize < BarSizeSelector_Excluded)
 	{
-	    auto &&bridgeConfig = config.lookupBridgeConfig(device.bus);
+	    auto bridgeConfig = config.lookupBridgeConfig(device.bus);
 
 	    if (
 		       !bridgeConfig
@@ -248,7 +246,7 @@ static void setConfigDirtyOnMismatch(vector<DeviceInfo> const &deviceList, NvStr
 		return (void)config.isDirty(true);
 	    }
 
-	    auto &&gpuConfig = config.lookupGPUConfig(device.bus, device.device, device.function);
+	    auto gpuConfig = config.lookupGPUConfig(device.bus, device.device, device.function);
 
 	    if (!gpuConfig || !gpuConfig->bar0.base || gpuConfig->bar0.base != device.bar0.Base || gpuConfig->bar0.top != device.bar0.Top)
 		return (void)config.isDirty(true);
@@ -256,7 +254,7 @@ static void setConfigDirtyOnMismatch(vector<DeviceInfo> const &deviceList, NvStr
     }
 }
 
-static void populateBridgeAndGpuConfig(NvStrapsConfig &config, vector<DeviceInfo> deviceList)
+void populateBridgeAndGpuConfig(NvStrapsConfig &config, vector<DeviceInfo> deviceList)
 {
     config.resetConfig();
 
@@ -274,16 +272,15 @@ static void populateBridgeAndGpuConfig(NvStrapsConfig &config, vector<DeviceInfo
 
 	if (!!priority && barSize < BarSizeSelector_Excluded)
 	{
-	    auto gpuConfig = NvStraps_GPUConfig
-	    {
-		.deviceID	= device.deviceID,
-		.subsysVendorID = device.subsystemVendorID,
-		.subsysDeviceID = device.subsystemDeviceID,
-		.bus		= device.bus,
-		.device		= device.device,
-		.function	= device.function,
-		.bar0		= { .base = device.bar0.Base, .top = device.bar0.Top }
-	    };
+	    NvStraps_GPUConfig gpuConfig { };
+	    gpuConfig.deviceID = device.deviceID;
+	    gpuConfig.subsysVendorID = device.subsystemVendorID;
+	    gpuConfig.subsysDeviceID = device.subsystemDeviceID;
+	    gpuConfig.bus = device.bus;
+	    gpuConfig.device = device.device;
+	    gpuConfig.function = device.function;
+	    gpuConfig.bar0.base = device.bar0.Base;
+	    gpuConfig.bar0.top = device.bar0.Top;
 
 	    if (gpuConfig.bar0.base >= UINT32_MAX || gpuConfig.bar0.top >= UINT32_MAX)
 		throw runtime_error("64-bit address for GPU BAR0 not implmented"s);
@@ -297,20 +294,18 @@ static void populateBridgeAndGpuConfig(NvStrapsConfig &config, vector<DeviceInfo
 	    if (!config.setGPUConfig(gpuConfig))
 		throw runtime_error("Unsupported configuration: too many GPUs to configure: " + to_string(config.nGPUConfig) + '+');
 
-	    auto bridgeConfig = NvStraps_BridgeConfig
-	    {
-		.vendorID	    = device.bridge.vendorID,
-		.deviceID 	    = device.bridge.deviceID,
-		.bridgeBus	    = device.bridge.bus,
-		.bridgeDevice	    = device.bridge.dev,
-		.bridgeFunction     = device.bridge.func,
-		.bridgeSecondaryBus = device.bus
-	    };
+	    NvStraps_BridgeConfig bridgeConfig { };
+	    bridgeConfig.vendorID = device.bridge.vendorID;
+	    bridgeConfig.deviceID = device.bridge.deviceID;
+	    bridgeConfig.bridgeBus = device.bridge.bus;
+	    bridgeConfig.bridgeDevice = device.bridge.dev;
+	    bridgeConfig.bridgeFunction = device.bridge.func;
+	    bridgeConfig.bridgeSecondaryBus = device.bus;
 
-	    auto &&previousBridge = config.lookupBridgeConfig(device.bus);
+	    auto previousBridge = config.lookupBridgeConfig(device.bus);
 
 	    if (previousBridge)
-		if (*previousBridge != bridgeConfig)
+		if (!(*previousBridge == bridgeConfig))
 		    throw runtime_error("Unsupported system: multiple PCI bridges for bus " + to_string(device.bus));
 		else
 		    ;
@@ -330,10 +325,10 @@ void runConfigurationWizard()
     if (dwStatusVarLastError)
     {
         showError(L"Status var last error: " + to_wstring(dwStatusVarLastError) + L' ');
-        showError(system_error(static_cast<int>(dwStatusVarLastError), winapi_error_category()).code().message());
+        showError(system_error(static_cast<int>(dwStatusVarLastError), platform_error_category()).code().message());
     }
 
-    auto &&nvStrapsConfig = GetNvStrapsConfig();
+    auto &nvStrapsConfig = GetNvStrapsConfig();
     auto &deviceList = getDeviceList();
     auto selectedDevice = 0u;
     auto deviceSelector = MenuCommand::GPUSelectorByPCIID;
@@ -398,7 +393,7 @@ void runConfigurationWizard()
 
 	    case MenuType::GPUBARSize:
 		{
-		    auto &&deviceInfo = deviceList[selectedDevice];
+		    auto &deviceInfo = deviceList[selectedDevice];
 		    auto barSizeMaskOverride =
 			nvStrapsConfig.lookupBarSizeMaskOverride
 			    (
@@ -522,5 +517,3 @@ void runConfigurationWizard()
         }
     }
 }
-
-// vim: ft=cpp

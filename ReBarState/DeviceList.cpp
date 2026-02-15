@@ -1,13 +1,35 @@
-export module DeviceList;
+#if !defined(WINDOWS) && !defined(_WINDOWS) && !defined(_WIN64) && !defined(_WIN32)
+extern "C"
+{
+#include <pci/pci.h>
+}
+#endif
 
-import std;
+#if defined(WINDOWS) || defined(_WINDOWS) || defined(_WIN64) || defined(_WIN32)
+#include <windows.h>
+#include <setupapi.h>
+#include <cfgmgr32.h>
+#include <dxgi.h>
+#include "PlatformError.h"
+#include "ConfigManagerError.h"
+#endif
 
-import NvStraps.WinAPI;
-import NvStraps.DXGI;
-import WinApiError;
-import ConfigManagerError;
-import LocalAppConfig;
-import NvStrapsConfig;
+#include "LocalAppConfig.h"
+#include "NvStrapsConfig.h"
+#include "DeviceList.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <iostream>
+#include <memory>
+#include <regex>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <system_error>
+#include <tuple>
+#include <utility>
+#include <vector>
 
 using std::uint_least8_t;
 using std::uint_least16_t;
@@ -15,40 +37,8 @@ using std::uint_least64_t;
 using std::wstring;
 using std::vector;
 
-export struct DeviceInfo
-{
-    uint_least16_t vendorID, deviceID, subsystemVendorID, subsystemDeviceID;
-    uint_least8_t  bus, device, function;
-
-    bool           busLocationSelector;
-
-    struct
-    {
-	uint_least16_t vendorID, deviceID;
-	uint_least8_t  bus, dev, func;
-    }
-		   bridge;
-
-    struct
-    {
-	uint_least64_t Base, Top;
-    }
-		   bar0;
-    uint_least64_t currentBARSize;
-    uint_least64_t dedicatedVideoMemory;
-    wstring        productName;
-};
-
-export wstring formatMemorySize(uint_least64_t size);
-export vector<DeviceInfo> const &getDeviceList();
-
-module: private;
-
 using std::max;
-using std::uint_least8_t;
-using std::uint_least16_t;
 using std::uint_least32_t;
-using std::uint_least64_t;
 using std::move;
 using std::exchange;
 using std::forward;
@@ -56,8 +46,6 @@ using std::wcstoul;
 using std::to_string;
 using std::to_wstring;
 using std::string;
-using std::wstring;
-using std::vector;
 using std::tuple;
 using std::tie;
 using std::exception;
@@ -71,24 +59,37 @@ using std::wcerr;
 using wregexp = std::wregex;
 using std::wcmatch;
 using std::wstring_view;
-using std::endl;
 using std::isprint;
-using std::ranges::views::all;
-
-namespace ranges = std::ranges;
 namespace regexp_constants = std::regex_constants;
 using namespace std::literals::string_literals;
 using namespace std::literals::string_view_literals;
 
 template <typename ...ArgsT>
-    static inline auto regexp_match(ArgsT && ...args) ->decltype(std::regex_match(forward<ArgsT>(args)...))
+    inline auto regexp_match(ArgsT && ...args) ->decltype(std::regex_match(forward<ArgsT>(args)...))
 {
     return std::regex_match(forward<ArgsT>(args)...);
 }
 
+wstring formatMemorySize(uint_least64_t size)
+{
+    wstring_view const suffixes[] = { L"Bytes"sv, L"KiB"sv, L"MiB"sv, L"GiB"sv, L"TiB"sv, L"PiB"sv };
+    wstring_view unit = L"EiB"sv; // UINT64 can hold values up to 2 EBytes - 1
+
+    for (auto suffix: suffixes)
+        if (size >= 1024u)
+            size = (size + 512u) / 1024u;
+        else
+        {
+            unit = suffix;
+            break;
+        }
+
+    return to_wstring(size) + L' ' + wstring { unit };
+}
+
 #if defined(WINDOWS) || defined(_WINDOWS) || defined(_WIN64) || defined(_WIN32)
 
-static bool fillDedicatedMemorySize(vector<DeviceInfo> &deviceSet)
+bool fillDedicatedMemorySize(vector<DeviceInfo> &deviceSet)
 {
     dxgi::IFactory *pFactory = nullptr;
     HRESULT hr = dxgi::CreateFactory(dxgi::IID_IFactory, static_cast<void **>(static_cast<void *>(&pFactory)));
@@ -108,7 +109,7 @@ static bool fillDedicatedMemorySize(vector<DeviceInfo> &deviceSet)
 
                 if (SUCCEEDED(pAdapter->GetDesc(&adapterDescription)))
                 {
-                    ranges::for_each(deviceSet, [&adapterDescription](auto &devInfo)
+                    std::for_each(deviceSet.begin(), deviceSet.end(), [&adapterDescription](auto &devInfo)
                     {
                         if (devInfo.vendorID == adapterDescription.VendorId && devInfo.deviceID == adapterDescription.DeviceId
                                 && (uint_least32_t { devInfo.subsystemDeviceID } << 16u | devInfo.subsystemVendorID) == adapterDescription.SubSysId)
@@ -137,24 +138,7 @@ static bool fillDedicatedMemorySize(vector<DeviceInfo> &deviceSet)
     return false;
 }
 
-wstring formatMemorySize(uint_least64_t size)
-{
-    wstring_view const suffixes[] = { L"Bytes"sv, L"KiB"sv, L"MiB"sv, L"GiB"sv, L"TiB"sv, L"PiB"sv };
-    wstring_view unit = L"EiB"sv; // UINT64 can hold values up to 2 EBytes - 1
-
-    for (auto suffix: suffixes)
-        if (size >= 1024u)
-            size = (size + 512u) / 1024u;
-        else
-        {
-            unit = suffix;
-            break;
-        }
-
-    return to_wstring(size) + L' ' + wstring { unit };
-}
-
-static bool nextResourceDescriptor(RES_DES &descriptor, RESOURCEID &resourceType)
+bool nextResourceDescriptor(RES_DES &descriptor, RESOURCEID &resourceType)
 {
     RES_DES nextDescriptor;
     resourceType = ResType_None;
@@ -163,7 +147,7 @@ static bool nextResourceDescriptor(RES_DES &descriptor, RESOURCEID &resourceType
          && (validate_config_ret(::CM_Free_Res_Des_Handle(exchange(descriptor, nextDescriptor))), true);
 }
 
-static tuple<uint_least64_t, tuple<uint_least64_t, uint_least64_t>> getMaxBarSize(DWORD deviceInstanceHandle, wstring const &productName)
+tuple<uint_least64_t, tuple<uint_least64_t, uint_least64_t>> getMaxBarSize(DWORD deviceInstanceHandle, wstring const &productName)
 try
 {
     uint_least64_t maxBarSize { };
@@ -192,7 +176,7 @@ try
 	    {
 	    case ResType_Mem:
 	    {
-		MEM_RESOURCE memoryDescriptor { { .MD_Count = 0u, .MD_Type = MType_Range, .MD_Reserved = 0u } };
+		MEM_RESOURCE memoryDescriptor { { 0u, MType_Range, 0u } };
 		validate_config_ret(::CM_Get_Res_Des_Data(resourceDescriptor, &memoryDescriptor, sizeof memoryDescriptor, ULONG { 0u }), "Error reading memory range resource for device");
 
 		if ((memoryDescriptor.MEM_Header.MD_Flags & mMD_MemoryType) == fMD_RAM && (memoryDescriptor.MEM_Header.MD_Flags & mMD_Readable) == fMD_ReadAllowed)
@@ -217,7 +201,7 @@ try
 	    }
 	    case ResType_MemLarge:
 	    {
-		MEM_LARGE_RESOURCE memoryDescriptor { { .MLD_Count = 0u, .MLD_Type = MLType_Range, .MLD_Reserved = 0u } };
+		MEM_LARGE_RESOURCE memoryDescriptor { { 0u, MLType_Range, 0u } };
 		validate_config_ret(::CM_Get_Res_Des_Data(resourceDescriptor, &memoryDescriptor, sizeof memoryDescriptor, ULONG { 0u }), "Error reading memory range resource for device");
 
 		if ((memoryDescriptor.MEM_LARGE_Header.MLD_Flags & mMD_MemoryType) == fMD_RAM && (memoryDescriptor.MEM_LARGE_Header.MLD_Flags & mMD_Readable) == fMD_ReadAllowed)
@@ -308,7 +292,7 @@ tuple<uint_least8_t, uint_least8_t, uint_least8_t> getDeviceBusLocation(HDEVINFO
 
 tuple<uint_least8_t, uint_least8_t, uint_least8_t> getParentBridgeLocation(HDEVINFO hBridgeList, PCWSTR instanceID, auto &devPropBuffer)
 {
-    SP_DEVINFO_DATA devInfoData { .cbSize = sizeof devInfoData };
+    SP_DEVINFO_DATA devInfoData { sizeof devInfoData };
 
     if (::SetupDiOpenDeviceInfoW(hBridgeList, instanceID, ::GetConsoleWindow(), 0u, &devInfoData))
 	return getDeviceBusLocation(hBridgeList, devInfoData, devPropBuffer, "PCI bridge");
@@ -320,13 +304,13 @@ tuple<uint_least8_t, uint_least8_t, uint_least8_t> getParentBridgeLocation(HDEVI
 
 // System-defined setup class for Display Adapters, from:
 // https://learn.microsoft.com/en-us/windows-hardware/drivers/install/system-defined-device-setup-classes-available-to-vendors
-static constexpr GUID const DisplayAdapterClass { 0x4D36E968u, 0xE325u, 0x11CEu, 0xBFu, 0xC1u, 0x08u, 0x00u, 0x2Bu, 0xE1u, 0x03u, 0x18u };
+constexpr GUID const DisplayAdapterClass { 0x4D36E968u, 0xE325u, 0x11CEu, 0xBFu, 0xC1u, 0x08u, 0x00u, 0x2Bu, 0xE1u, 0x03u, 0x18u };
 
 // Identifiers from the PCI bus driver, see:
 // https://learn.microsoft.com/en-us/windows-hardware/drivers/install/identifiers-for-pci-devices
-static wregexp const pciInstanceRegexp { L"^PCI\\\\VEN_([0-9a-fA-F]{4})&DEV_([0-9a-fA-F]{4})&SUBSYS_([0-9a-fA-F]{4})([0-9a-fA-F]{4}).*$"s, regexp_constants::extended };
+wregexp const pciInstanceRegexp { L"^PCI\\\\VEN_([0-9a-fA-F]{4})&DEV_([0-9a-fA-F]{4})&SUBSYS_([0-9a-fA-F]{4})([0-9a-fA-F]{4}).*$"s, regexp_constants::extended };
 
-static void enumPciDisplayAdapters(vector<DeviceInfo> &deviceSet)
+void enumPciDisplayAdapters(vector<DeviceInfo> &deviceSet)
 {
     struct DeviceInfoSet
     {
@@ -350,7 +334,7 @@ static void enumPciDisplayAdapters(vector<DeviceInfo> &deviceSet)
 	bridge(SetupDiCreateDeviceInfoList(NULL, GetConsoleWindow()));
 
     DWORD iDeviceIndex = 0u;
-    SP_DEVINFO_DATA devInfoData { .cbSize = sizeof devInfoData, .Reserved = 0ul };
+    SP_DEVINFO_DATA devInfoData { sizeof devInfoData, {}, {}, 0ul };
     DEVPROPTYPE     devPropType;
     BYTE            devPropBuffer[512u * sizeof(wchar_t)];
     WCHAR const    *devProp = static_cast<WCHAR *>(static_cast<void *>((devPropBuffer)));
@@ -360,7 +344,7 @@ static void enumPciDisplayAdapters(vector<DeviceInfo> &deviceSet)
 
     while (::SetupDiEnumDeviceInfo(dev.hDeviceInfoSet, iDeviceIndex++, &devInfoData))
     {
-        DeviceInfo deviceInfo { .dedicatedVideoMemory = 0ull };
+        DeviceInfo deviceInfo { };
 
         if (!::SetupDiGetDevicePropertyW(dev.hDeviceInfoSet, &devInfoData, &DEVPKEY_Device_InstanceId, &devPropType, devPropBuffer, sizeof devPropBuffer, &devPropLength, 0u))
             check_last_error("Error listing display adapters"s);
@@ -382,7 +366,7 @@ static void enumPciDisplayAdapters(vector<DeviceInfo> &deviceSet)
 
             deviceInfo.productName.assign(static_cast<wchar_t *>(static_cast<void *>(devPropBuffer)), devPropLength / sizeof(wchar_t));
 
-            while (deviceInfo.productName | all && !isprint(*deviceInfo.productName.rbegin(), globalLocale))
+            while (!deviceInfo.productName.empty() && !isprint(*deviceInfo.productName.rbegin(), globalLocale))
                 deviceInfo.productName.pop_back();
 
 	    tie(deviceInfo.bus, deviceInfo.device, deviceInfo.function) = getDeviceBusLocation(dev.hDeviceInfoSet, devInfoData, devPropBuffer, "display adapter");
@@ -427,7 +411,7 @@ static void enumPciDisplayAdapters(vector<DeviceInfo> &deviceSet)
         check_last_error(dwLastError, "Error listing display adapters"s);
 }
 
-static vector<DeviceInfo> emptyDeviceSet;
+vector<DeviceInfo> emptyDeviceSet;
 
 vector<DeviceInfo> const &getDeviceList()
 try
@@ -439,6 +423,130 @@ try
         enumPciDisplayAdapters(deviceSet);
         fillDedicatedMemorySize(deviceSet);
     }
+
+    return deviceSet;
+}
+catch (system_error const &ex)
+{
+    cerr << ex.what() << endl;
+
+    return emptyDeviceSet;
+}
+catch (exception const &ex)
+{
+    cerr << "Application error while listing display adapters: " << ex.what() << endl;
+
+    return emptyDeviceSet;
+}
+catch (...)
+{
+    cerr << "Application error while listing display adapters\n";
+
+    return emptyDeviceSet;
+}
+
+#else // Linux
+
+void enumPciDisplayAdapters(vector<DeviceInfo> &deviceSet)
+{
+    struct PciAccess
+    {
+	struct pci_access *pacc;
+
+	PciAccess()
+	    : pacc(pci_alloc())
+	{
+	    pci_init(pacc);
+	    pci_scan_bus(pacc);
+	}
+
+	~PciAccess()
+	{
+	    pci_cleanup(pacc);
+	}
+    }
+	pci;
+
+    for (struct pci_dev *dev = pci.pacc->devices; dev; dev = dev->next)
+    {
+	pci_fill_info(dev, PCI_FILL_IDENT | PCI_FILL_BASES | PCI_FILL_SIZES | PCI_FILL_CLASS | PCI_FILL_PARENT);
+
+	// Filter for display controllers (class 0x03xx)
+	if ((dev->device_class >> 8) != 0x03)
+	    continue;
+
+#if defined(NDEBUG)
+	if (dev->vendor_id != TARGET_GPU_VENDOR_ID)
+	    continue;
+#endif
+
+	DeviceInfo deviceInfo { };
+
+	deviceInfo.vendorID = static_cast<uint_least16_t>(dev->vendor_id);
+	deviceInfo.deviceID = static_cast<uint_least16_t>(dev->device_id);
+
+	// Get subsystem IDs
+	pci_fill_info(dev, PCI_FILL_SUBSYS);
+	deviceInfo.subsystemVendorID = static_cast<uint_least16_t>(dev->subsys_vendor_id);
+	deviceInfo.subsystemDeviceID = static_cast<uint_least16_t>(dev->subsys_id);
+
+	// Bus location
+	deviceInfo.bus = static_cast<uint_least8_t>(dev->bus);
+	deviceInfo.device = static_cast<uint_least8_t>(dev->dev);
+	deviceInfo.function = static_cast<uint_least8_t>(dev->func);
+	deviceInfo.busLocationSelector = false;
+
+	// Parent bridge
+	if (dev->parent)
+	{
+	    pci_fill_info(dev->parent, PCI_FILL_IDENT);
+	    deviceInfo.bridge.vendorID = static_cast<uint_least16_t>(dev->parent->vendor_id);
+	    deviceInfo.bridge.deviceID = static_cast<uint_least16_t>(dev->parent->device_id);
+	    deviceInfo.bridge.bus = static_cast<uint_least8_t>(dev->parent->bus);
+	    deviceInfo.bridge.dev = static_cast<uint_least8_t>(dev->parent->dev);
+	    deviceInfo.bridge.func = static_cast<uint_least8_t>(dev->parent->func);
+	}
+
+	// BAR0
+	deviceInfo.bar0.Base = dev->base_addr[0] & ~static_cast<uint_least64_t>(0xFu);
+	deviceInfo.bar0.Top = deviceInfo.bar0.Base && dev->size[0]
+	    ? deviceInfo.bar0.Base + dev->size[0] - 1u
+	    : 0u;
+
+	// Current BAR size: max of all memory BARs
+	uint_least64_t maxBarSize = 0u;
+
+	for (unsigned i = 0u; i < 6u; i++)
+	    if (dev->size[i] && !(dev->base_addr[i] & 0x01u)) // skip I/O BARs (bit 0 set)
+		maxBarSize = max(maxBarSize, static_cast<uint_least64_t>(dev->size[i]));
+
+	deviceInfo.currentBARSize = maxBarSize;
+	deviceInfo.dedicatedVideoMemory = 0u;
+
+	// Product name from PCI ID database
+	char nameBuf[256];
+
+	if (pci_lookup_name(pci.pacc, nameBuf, sizeof nameBuf, PCI_LOOKUP_VENDOR | PCI_LOOKUP_DEVICE, dev->vendor_id, dev->device_id))
+	{
+	    string name(nameBuf);
+	    deviceInfo.productName.assign(name.begin(), name.end());
+	}
+	else
+	    deviceInfo.productName = to_wstring(dev->vendor_id) + L':' + to_wstring(dev->device_id);
+
+	deviceSet.push_back(move(deviceInfo));
+    }
+}
+
+vector<DeviceInfo> emptyDeviceSet;
+
+vector<DeviceInfo> const &getDeviceList()
+try
+{
+    static vector<DeviceInfo> deviceSet;
+
+    if (deviceSet.empty())
+	enumPciDisplayAdapters(deviceSet);
 
     return deviceSet;
 }

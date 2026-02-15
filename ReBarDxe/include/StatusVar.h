@@ -5,7 +5,7 @@
 # include <Uefi.h>
 #else
 #if defined(__cplusplus) && !defined(NVSTRAPS_DXE_DRIVER)
-import std;
+#  include <cstdint>
 using std::uint_least64_t;
 # else
 #  include <stdint.h>
@@ -13,7 +13,7 @@ using std::uint_least64_t;
 #endif
 
 #if defined(__cplusplus) && !defined(NVSTRAPS_DXE_DRIVER)
-import LocalAppConfig;
+# include "LocalAppConfig.h"
 #else
 # include "LocalAppConfig.h"
 #endif
