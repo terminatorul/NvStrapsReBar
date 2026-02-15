@@ -5,18 +5,20 @@
  */
 
 #if defined(WINDOWS) || defined(_WINDOWS) || defined(_WIN64) || defined(_WIN32)
-import NvStraps.WinAPI;
+#include <windows.h>
 #else
 #include <unistd.h>
 #include <linux/fs.h>
 #include <sys/ioctl.h>
 #endif
 
-import std;
+#include <iostream>
+#include <string>
+#include <system_error>
 
-import NvStrapsConfig;
-import TextWizardPage;
-import ConfigurationWizard;
+#include "NvStrapsConfig.h"
+#include "TextWizardPage.h"
+#include "ConfigurationWizard.h"
 
 using std::exception;
 using std::system_error;
@@ -56,7 +58,7 @@ bool CheckPriviledge()
 #endif
 }
 
-void pause()
+void waitForKeypress()
 {
 // Linux will probably be run from terminal not requiring this
 #if defined(WINDOWS) || defined(_WINDOWS) || defined(_WIN64) || defined(_WIN32)
@@ -75,20 +77,20 @@ try
 
     runConfigurationWizard();
 
-    return pause(), 0;
+    return waitForKeypress(), 0;
 }
 catch (system_error const &ex)
 {
     cerr << ex.what() << endl;
-    return pause(), 252u;
+    return waitForKeypress(), 252u;
 }
 catch (exception const &ex)
 {
     cerr << "Application error: "sv << ex.what() << endl;
-    return pause(), 253u;
+    return waitForKeypress(), 253u;
 }
 catch (...)
 {
     cerr << "Application error!"sv << endl;
-    return pause(), 254u;
+    return waitForKeypress(), 254u;
 }

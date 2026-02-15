@@ -1,9 +1,11 @@
 
 #include "NvStrapsConfig.h"
+#include "PlatformError.h"
 
-import std;
-import NvStraps.WinAPI;
-import WinApiError;
+#include <algorithm>
+#include <iterator>
+#include <string>
+#include <system_error>
 
 using std::begin;
 using std::end;
@@ -12,26 +14,22 @@ using std::find_if;
 using std::copy;
 using std::system_error;
 
-namespace views = std::ranges::views;
-namespace execution = std::execution;
 using namespace std::literals::string_literals;
 
 bool NvStrapsConfig::setGPUSelector(uint_least8_t barSizeSelector, uint_least16_t deviceID, uint_least16_t subsysVenID, uint_least16_t subsysDevID, uint_least8_t bus, uint_least8_t dev, uint_least8_t fn)
 {
-    NvStraps_GPUSelector gpuSelector
-    {
-        .deviceID = deviceID,
-        .subsysVendorID = subsysVenID,
-        .subsysDeviceID = subsysDevID,
-        .bus = bus,
-        .device = dev,
-        .function = fn,
-        .barSizeSelector = barSizeSelector,
-	.overrideBarSizeMask = 0u
-    };
+    NvStraps_GPUSelector gpuSelector { };
+    gpuSelector.deviceID = deviceID;
+    gpuSelector.subsysVendorID = subsysVenID;
+    gpuSelector.subsysDeviceID = subsysDevID;
+    gpuSelector.bus = bus;
+    gpuSelector.device = dev;
+    gpuSelector.function = fn;
+    gpuSelector.barSizeSelector = barSizeSelector;
+    gpuSelector.overrideBarSizeMask = 0u;
 
     auto end_it = begin(GPUs) + nGPUSelector;
-    auto it = find_if(execution::par_unseq, begin(GPUs), end_it, [&gpuSelector](auto const &selector)
+    auto it = find_if(begin(GPUs), end_it, [&gpuSelector](auto const &selector)
         {
             return selector.deviceMatch(gpuSelector.deviceID)
                  && selector.subsystemMatch(gpuSelector.subsysVendorID, gpuSelector.subsysDeviceID)
@@ -58,20 +56,18 @@ bool NvStrapsConfig::setGPUSelector(uint_least8_t barSizeSelector, uint_least16_
 
 bool NvStrapsConfig::setBarSizeMaskOverride(bool sizeMaskOverride, uint_least16_t deviceID, uint_least16_t subsysVenID, uint_least16_t subsysDevID, uint_least8_t bus, uint_least8_t dev, uint_least8_t fn)
 {
-    NvStraps_GPUSelector gpuSelector
-    {
-        .deviceID = deviceID,
-        .subsysVendorID = subsysVenID,
-        .subsysDeviceID = subsysDevID,
-        .bus = bus,
-        .device = dev,
-        .function = fn,
-        .barSizeSelector = BarSizeSelector_None,
-	.overrideBarSizeMask = sizeMaskOverride ? (uint_least8_t)0x01u : (uint_least8_t)0xFFu
-    };
+    NvStraps_GPUSelector gpuSelector { };
+    gpuSelector.deviceID = deviceID;
+    gpuSelector.subsysVendorID = subsysVenID;
+    gpuSelector.subsysDeviceID = subsysDevID;
+    gpuSelector.bus = bus;
+    gpuSelector.device = dev;
+    gpuSelector.function = fn;
+    gpuSelector.barSizeSelector = BarSizeSelector_None;
+    gpuSelector.overrideBarSizeMask = sizeMaskOverride ? (uint_least8_t)0x01u : (uint_least8_t)0xFFu;
 
     auto end_it = begin(GPUs) + nGPUSelector;
-    auto it = find_if(execution::par_unseq, begin(GPUs), end_it, [&gpuSelector](auto const &selector)
+    auto it = find_if(begin(GPUs), end_it, [&gpuSelector](auto const &selector)
         {
             return selector.deviceMatch(gpuSelector.deviceID)
                  && selector.subsystemMatch(gpuSelector.subsysVendorID, gpuSelector.subsysDeviceID)
@@ -98,18 +94,16 @@ bool NvStrapsConfig::setBarSizeMaskOverride(bool sizeMaskOverride, uint_least16_
 
 bool NvStrapsConfig::clearGPUSelector(UINT16 deviceID, UINT16 subsysVenID, UINT16 subsysDevID, UINT8 bus, UINT8 dev, UINT8 fn)
 {
-    NvStraps_GPUSelector gpuSelector
-    {
-        .deviceID = deviceID,
-        .subsysVendorID = subsysVenID,
-        .subsysDeviceID = subsysDevID,
-        .bus = bus,
-        .device = dev,
-        .function = fn
-    };
+    NvStraps_GPUSelector gpuSelector { };
+    gpuSelector.deviceID = deviceID;
+    gpuSelector.subsysVendorID = subsysVenID;
+    gpuSelector.subsysDeviceID = subsysDevID;
+    gpuSelector.bus = bus;
+    gpuSelector.device = dev;
+    gpuSelector.function = fn;
 
     auto end_it = begin(GPUs) + nGPUSelector;
-    auto it = find_if(execution::par_unseq, begin(GPUs), end_it, [&gpuSelector](auto const &selector)
+    auto it = find_if(begin(GPUs), end_it, [&gpuSelector](auto const &selector)
         {
             return selector.deviceMatch(gpuSelector.deviceID)
                  && selector.subsystemMatch(gpuSelector.subsysVendorID, gpuSelector.subsysDeviceID)

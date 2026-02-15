@@ -1,53 +1,21 @@
-export module TextWizardPage;
+#include "TextWizardPage.h"
 
-import std;
-import LocalAppConfig;
-import NvStrapsConfig;
-import StatusVar;
-import DeviceRegistry;
-import DeviceList;
+#include <cstdint>
+#include <iomanip>
+#include <iostream>
+#include <sstream>
+#include <string>
 
-using std::uint_least64_t;
-using std::string;
-using std::wstring;
-using std::vector;
-using std::wcout;
-using std::wcerr;
-using std::cerr;
-using namespace std::literals::string_view_literals;
-
-export void showInfo(wstring const &message);
-export void showError(wstring const &message);
-export void showError(string const &message);
-export void showStartupLogo();
-
-export void showConfiguration(vector<DeviceInfo> const &devices, NvStrapsConfig const &nvStrapsConfig, uint_least64_t driverStatus);
-
-inline void showInfo(wstring const &message)
-{
-    wcout << message;
-}
-
-inline void showError(wstring const &message)
-{
-    wcerr << L'\n' << message;
-}
-
-inline void showError(string const &message)
-{
-    cerr << '\n' << message;
-}
-
-inline void showStartupLogo()
-{
-    wcout << L"NvStrapsReBar, based on:\nReBarState (c) 2023 xCuri0\n\n"sv;
-}
-
-module: private;
+#include "LocalAppConfig.h"
+#include "NvStrapsConfig.h"
+#include "StatusVar.h"
+#include "DeviceRegistry.h"
+#include "DeviceList.h"
 
 using std::uint_least8_t;
 using std::uint_least64_t;
 using std::string;
+using std::wstring;
 using std::wstring_view;
 using std::to_wstring;
 using std::vector;
@@ -61,12 +29,12 @@ using std::uppercase;
 using std::setw;
 using std::setfill;
 using std::max;
+using std::cerr;
 
-namespace views = std::ranges::views;
 using namespace std::literals::string_literals;
 using namespace std::literals::string_view_literals;
 
-static wstring formatDirectMemorySize(uint_least64_t memorySize)
+wstring formatDirectMemorySize(uint_least64_t memorySize)
 {
     if (!memorySize)
         return L"    "s;
@@ -74,7 +42,7 @@ static wstring formatDirectMemorySize(uint_least64_t memorySize)
     return formatMemorySize(memorySize);
 }
 
-static wstring formatLocation(DeviceInfo const &devInfo)
+wstring formatLocation(DeviceInfo const &devInfo)
 {
     wostringstream str;
 
@@ -87,7 +55,7 @@ static wstring formatLocation(DeviceInfo const &devInfo)
     return str.str();
 }
 
-static wstring formatDirectBARSize(uint_least64_t size)
+wstring formatDirectBARSize(uint_least64_t size)
 {
     if (size < uint_least64_t { 64u } * 1024u * 1024u)
         return { };
@@ -95,7 +63,7 @@ static wstring formatDirectBARSize(uint_least64_t size)
     return formatMemorySize(size);
 }
 
-static wstring_view formatBarSizeSelector(uint_least8_t barSizeSelector)
+wstring_view formatBarSizeSelector(uint_least8_t barSizeSelector)
 {
     switch (barSizeSelector)
     {
@@ -128,7 +96,7 @@ static wstring_view formatBarSizeSelector(uint_least8_t barSizeSelector)
     return L" "sv;
 }
 
-static wchar_t locationMarker(ConfigPriority location, ConfigPriority barSizePriority, ConfigPriority sizeMaskOverridePriority, bool bridgeMismatch)
+wchar_t locationMarker(ConfigPriority location, ConfigPriority barSizePriority, ConfigPriority sizeMaskOverridePriority, bool bridgeMismatch)
 {
     if (bridgeMismatch && location == ConfigPriority::EXPLICIT_PCI_LOCATION)
 	return L'!';
@@ -145,7 +113,7 @@ static wchar_t locationMarker(ConfigPriority location, ConfigPriority barSizePri
 	    return L' ';
 }
 
-static void showLocalGPUs(vector<DeviceInfo> const &deviceSet, NvStrapsConfig const &nvStrapsConfig)
+void showLocalGPUs(vector<DeviceInfo> const &deviceSet, NvStrapsConfig const &nvStrapsConfig)
 {
 #if defined(NDEBUG)
     if (deviceSet.empty())
@@ -176,8 +144,9 @@ static void showLocalGPUs(vector<DeviceInfo> const &deviceSet, NvStrapsConfig co
     wcout << L"|    |  VID:DID   |   VID:DID  |  "sv << setw(nMaxLocationSize) << left << "bus:dev.fn" << L" |  "sv << setw(nMaxTargetBarSize) << L"BAR size"sv << L" | "sv << setw(nMaxCurrentBarSize) << L"BAR size"sv << L" | "sv << setw(nMaxVRAMSize) << L"size"sv << L" | "sv << wstring(nMaxNameSize, L' ') << L" |\n"sv;
     wcout << L"+----+------------+------------+--"sv << wstring(nMaxLocationSize, L'-') << L"-+--"sv << wstring(nMaxTargetBarSize, L'-') << L"-+-"sv << wstring(nMaxCurrentBarSize, L'-') << L"-+-"sv << wstring(nMaxVRAMSize, L'-') << L"-+-"sv << wstring(nMaxNameSize, L'-') << L"-+\n"sv;
 
-    for (auto const &&[deviceIndex, deviceInfo]: deviceSet | views::enumerate)
+    for (size_t deviceIndex = 0; deviceIndex < deviceSet.size(); deviceIndex++)
     {
+	auto const &deviceInfo = deviceSet[deviceIndex];
 	auto bridgeInfo = nvStrapsConfig.lookupBridgeConfig(deviceInfo.bus);
 
         auto [configPriority, barSizeSelector] = nvStrapsConfig.lookupBarSize
@@ -243,7 +212,7 @@ static void showLocalGPUs(vector<DeviceInfo> const &deviceSet, NvStrapsConfig co
     wcout << L"+----+------------+------------+--"sv << wstring(nMaxLocationSize, L'-') << L"-+--"sv << wstring(nMaxTargetBarSize, L'-') << L"-+-"sv << wstring(nMaxCurrentBarSize, L'-')  << L"-+-"sv << wstring(nMaxVRAMSize, L'-') << L"-+-"sv << wstring(nMaxNameSize, L'-') << L"-+\n\n"sv;
 }
 
-static wstring_view driverStatusString(uint_least64_t driverStatus)
+wstring_view driverStatusString(uint_least64_t driverStatus)
 {
     switch (driverStatus)
     {
@@ -431,7 +400,7 @@ wstring_view driverErrorString(EFIErrorLocation errLocation)
     return L""sv;
 }
 
-static void showDriverStatus(uint_least64_t driverStatus)
+void showDriverStatus(uint_least64_t driverStatus)
 {
     uint_least32_t status = driverStatus & DWORD_BITMASK;
 
@@ -443,14 +412,14 @@ static void showDriverStatus(uint_least64_t driverStatus)
 	wcout << L"(use Overide BAR Size Mask option)\n"sv;
 }
 
-static wstring formatPciBarSize(unsigned sizeSelector)
+wstring formatPciBarSize(unsigned sizeSelector)
 {
     auto suffix = sizeSelector < 10u ? L" MiB"s : sizeSelector < 20u ? L" GiB"s : sizeSelector < 30u ? L" TiB"s : L" PiB"s;
 
     return to_wstring(1u << sizeSelector % 10) + suffix;
 }
 
-static void showPciReBarState(uint_least8_t reBarState)
+void showPciReBarState(uint_least8_t reBarState)
 {
     switch (reBarState)
     {
@@ -485,5 +454,3 @@ void showConfiguration(vector<DeviceInfo> const &devices, NvStrapsConfig const &
     showDriverStatus(driverStatus);
     showPciReBarState(nvStrapsConfig.targetPciBarSizeSelector());
 }
-
-// vi: ft=cpp

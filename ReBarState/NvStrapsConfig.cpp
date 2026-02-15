@@ -1,43 +1,22 @@
-module;
-
 #include "NvStrapsConfig.h"
 #include "NvStrapsConfig.hh"
 
-export module NvStrapsConfig;
-
-import std;
-import LocalAppConfig;
+#include <string>
+#include <system_error>
 
 using std::wstring;
 using std::function;
-
-export using ::TARGET_GPU_VENDOR_ID;
-export using ::TARGET_PCI_BAR_SIZE;
-export using enum ::TARGET_PCI_BAR_SIZE;
-export using ::ConfigPriority;
-export using ::NvStraps_BarSize;
-export using ::NvStraps_GPUSelector;
-export using ::NvStraps_GPUConfig;
-export using ::NvStraps_BridgeConfig;
-export using ::NvStrapsConfig;
-
-export NvStrapsConfig &GetNvStrapsConfig(bool reload = false);
-export void SaveNvStrapsConfig();
-export void ShowNvStrapsConfig(function<void (wstring const &)> show);
-
-module: private;
-
 using std::to_wstring;
-namespace views = std::views;
 
 NvStrapsConfig &GetNvStrapsConfig(bool reload)
 {
     auto errorCode = ERROR_CODE { ERROR_CODE_SUCCESS };
     auto strapsConfig = GetNvStrapsConfig(reload, &errorCode);
 
-    return errorCode == ERROR_CODE_SUCCESS
-	? *strapsConfig
-	: throw system_error(static_cast<int>(errorCode), winapi_error_category(), "Error loading configuration from "s + NvStrapsConfig_VarName + " EFI variable"s);
+    if (errorCode != ERROR_CODE_SUCCESS)
+	throw system_error(static_cast<int>(errorCode), platform_error_category(), "Error loading configuration from "s + NvStrapsConfig_VarName + " EFI variable"s);
+
+    return *strapsConfig;
 }
 
 void SaveNvStrapsConfig()
@@ -47,12 +26,12 @@ void SaveNvStrapsConfig()
     SaveNvStrapsConfig(&errorCode);
 
     if (errorCode != ERROR_CODE_SUCCESS)
-	throw system_error { static_cast<int>(errorCode), winapi_error_category(), "Error saving configuration to "s + NvStrapsConfig_VarName + " EFI variable"s };
+	throw system_error { static_cast<int>(errorCode), platform_error_category(), "Error saving configuration to "s + NvStrapsConfig_VarName + " EFI variable"s };
 }
 
-static wchar_t const hexDigits[16 + 1] = L"0123456789ABCDEF";
+wchar_t const hexDigits[16 + 1] = L"0123456789ABCDEF";
 
-static wstring formatPCI_ID(uint_least16_t pciID)
+wstring formatPCI_ID(uint_least16_t pciID)
 {
     wstring hexStr(WORD_SIZE * 2u, L' ');
 
@@ -62,30 +41,30 @@ static wstring formatPCI_ID(uint_least16_t pciID)
     return wstring { hexStr.rbegin(), hexStr.rend() };
 }
 
-static wstring formatAddress64(uint_least64_t addr, bool fCheckWidth = true)
+wstring formatAddress64(uint_least64_t addr, bool fCheckWidth = true)
 {
     wstring hexStr(!fCheckWidth || addr > DWORD_BITMASK ? QWORD_SIZE * 2u + 3u : DWORD_SIZE * 2u + 1u, L' ');
 
-    for (auto [i, ch]: hexStr | views::enumerate)
+    for (size_t i = 0; i < hexStr.size(); i++)
 	if ((i + 1) % (WORD_SIZE * 2u + 1u) == 0)
-	    ch = L'\'';
+	    hexStr[i] = L'\'';
 	else
-	    ch = hexDigits[addr & 0x0000'000Fu], addr >>= 4u;
+	    hexStr[i] = hexDigits[addr & 0x0000'000Fu], addr >>= 4u;
 
     return wstring { hexStr.rbegin(), hexStr.rend() };
 }
 
-static wstring formatHexByte(uint_least8_t val)
+wstring formatHexByte(uint_least8_t val)
 {
     return wstring { hexDigits[ val >> 4u & 0x0Fu], hexDigits[val & 0x0Fu] };
 }
 
-static wstring formatHexWord(uint_least16_t val)
+wstring formatHexWord(uint_least16_t val)
 {
     return wstring { hexDigits[val >> 4u + BYTE_BITSIZE & 0x0Fu], hexDigits[val >> BYTE_BITSIZE & 0x0Fu], hexDigits[val >> 4u & 0x0Fu], hexDigits[val & 0x0Fu] };
 }
 
-static wstring formatHexNibble(uint_least8_t val)
+wstring formatHexNibble(uint_least8_t val)
 {
     wstring hexStr { hexDigits[val & 0x0Fu] };
 
@@ -111,8 +90,9 @@ void ShowNvStrapsConfig(function<void (wstring const &)> show)
     show(L"\tnPciBarSize:       "s + to_wstring(config.nPciBarSize) + L'\n');
     show(L"\tnGPUSelectorCount: "s + to_wstring(config.nGPUSelector) + L'\n');
 
-    for (auto const &&[i, gpuSelector]: config.GPUs | views::enumerate | views::take(config.nGPUSelector))
+    for (size_t i = 0; i < config.nGPUSelector; i++)
     {
+	auto const &gpuSelector = config.GPUs[i];
 	show(L"\t\tGPUSelector"s + to_wstring(i + 1) + L":  deviceID:            "s + formatPCI_ID(gpuSelector.deviceID) + L'\n');
 	show(L"\t\tGPUSelector"s + to_wstring(i + 1) + L":  subsysVendorID:      "s + formatPCI_ID(gpuSelector.subsysVendorID) + L'\n');
 	show(L"\t\tGPUSelector"s + to_wstring(i + 1) + L":  subsysDeviceID:      "s + formatPCI_ID(gpuSelector.subsysDeviceID) + L'\n');
@@ -126,8 +106,9 @@ void ShowNvStrapsConfig(function<void (wstring const &)> show)
 
     show(L"\tnGPUConfigCount:   "s + to_wstring(config.nGPUConfig) + L'\n');
 
-    for (auto const &&[i, gpuConfig]: config.gpuConfig | views::enumerate | views::take(config.nGPUConfig))
+    for (size_t i = 0; i < config.nGPUConfig; i++)
     {
+	auto const &gpuConfig = config.gpuConfig[i];
 	show(L"\t\tGPUConfig"s + to_wstring(i + 1) + L":    deviceID:        "s + formatPCI_ID(gpuConfig.deviceID) + L'\n');
 	show(L"\t\tGPUConfig"s + to_wstring(i + 1) + L":    subsysVendorID:  "s + formatPCI_ID(gpuConfig.subsysVendorID) + L'\n');
 	show(L"\t\tGPUConfig"s + to_wstring(i + 1) + L":    subsysDeviceID:  "s + formatPCI_ID(gpuConfig.subsysDeviceID) + L'\n');
@@ -141,8 +122,9 @@ void ShowNvStrapsConfig(function<void (wstring const &)> show)
 
     show(L"\tnBridgeCount:      "s + to_wstring(config.nBridgeConfig) + L'\n');
 
-    for (auto const &&[i, bridgeConfig]: config.bridge | views::enumerate | views::take(config.nBridgeConfig))
+    for (size_t i = 0; i < config.nBridgeConfig; i++)
     {
+	auto const &bridgeConfig = config.bridge[i];
 	show(L"\t\tBridgeConfig"s + to_wstring(i + 1) + L": vendorID:        "s + formatPCI_ID(bridgeConfig.vendorID) + L'\n');
 	show(L"\t\tBridgeConfig"s + to_wstring(i + 1) + L": deviceID:        "s + formatPCI_ID(bridgeConfig.deviceID) + L'\n');
 	show(L"\t\tBridgeConfig"s + to_wstring(i + 1) + L": bus:             "s + formatHexByte(bridgeConfig.bridgeBus) + L'\n');
@@ -152,5 +134,3 @@ void ShowNvStrapsConfig(function<void (wstring const &)> show)
 	show(L"\n"s);
     }
 }
-
-// vim:ft=cpp

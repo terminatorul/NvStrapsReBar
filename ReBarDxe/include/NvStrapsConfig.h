@@ -5,15 +5,17 @@
 # include <Uefi.h>
 #else
 # if defined(__cplusplus) && !defined(NVSTRAPS_DXE_DRIVER)
-import std;
+#  include <cstdint>
+#  include <functional>
+#  include <string>
+#  include <tuple>
+#  include <utility>
+#  include "LocalAppConfig.h"
+#  include "DeviceRegistry.h"
 using std::uint_least8_t;
 using std::uint_least16_t;
 using std::uint_least32_t;
 using std::uint_least64_t;
-
-import NvStraps.WinAPI;
-import LocalAppConfig;
-import DeviceRegistry;
 
 constexpr auto const MAX_UINT8  = UINT8_MAX;
 constexpr auto const MAX_UINT16 = UINT16_MAX;
@@ -73,9 +75,15 @@ typedef struct NvStraps_GPUSelector
     uint_least8_t  barSizeSelector;
     uint_least8_t  overrideBarSizeMask;
 
-#if defined(__cplusplus)
-    bool operator ==(NvStraps_GPUSelector const &other) const = default;
+#if defined(__cplusplus) && !defined(NVSTRAPS_DXE_DRIVER)
+    bool operator ==(NvStraps_GPUSelector const &other) const
+    {
+        return std::tie(deviceID, subsysVendorID, subsysDeviceID, bus, device, function, barSizeSelector, overrideBarSizeMask)
+            == std::tie(other.deviceID, other.subsysVendorID, other.subsysDeviceID, other.bus, other.device, other.function, other.barSizeSelector, other.overrideBarSizeMask);
+    }
+#endif
 
+#if defined(__cplusplus)
     bool deviceMatch(uint_least16_t deviceID) const;
     bool subsystemMatch(uint_least16_t subsysVenID, uint_least16_t subsysDevID) const;
     bool busLocationMatch(uint_least8_t busNr, uint_least8_t dev, uint_least8_t fn) const;
@@ -97,14 +105,24 @@ typedef struct NvStraps_GPUConfig
     {
 	uint_least64_t base, top;
 
-#if defined(__cplusplus)
-	bool operator ==(MMIO_Range const &other) const = default;
+#if defined(__cplusplus) && !defined(NVSTRAPS_DXE_DRIVER)
+	bool operator ==(MMIO_Range const &other) const
+	{
+	    return std::tie(base, top) == std::tie(other.base, other.top);
+	}
 #endif
     }
 	bar0;
 
+#if defined(__cplusplus) && !defined(NVSTRAPS_DXE_DRIVER)
+    bool operator ==(NvStraps_GPUConfig const &other) const
+    {
+        return std::tie(deviceID, subsysVendorID, subsysDeviceID, bus, device, function, bar0)
+            == std::tie(other.deviceID, other.subsysVendorID, other.subsysDeviceID, other.bus, other.device, other.function, other.bar0);
+    }
+#endif
+
 #if defined(__cplusplus)
-    bool operator ==(NvStraps_GPUConfig const &other) const = default;
     bool deviceMatch(uint_least16_t devID) const;
     bool subsystemMatch(uint_least16_t subsysVenID, uint_least16_t subsysDevID) const;
 #endif
@@ -125,8 +143,15 @@ typedef struct NvStraps_BridgeConfig
     uint_least8_t  bridgeFunction;
     uint_least8_t  bridgeSecondaryBus;
 
+#if defined(__cplusplus) && !defined(NVSTRAPS_DXE_DRIVER)
+    bool operator ==(NvStraps_BridgeConfig const &other) const
+    {
+        return std::tie(vendorID, deviceID, bridgeBus, bridgeDevice, bridgeFunction, bridgeSecondaryBus)
+            == std::tie(other.vendorID, other.deviceID, other.bridgeBus, other.bridgeDevice, other.bridgeFunction, other.bridgeSecondaryBus);
+    }
+#endif
+
 #if defined(__cplusplus)
-    bool operator ==(NvStraps_BridgeConfig const &other) const = default;
     bool deviceMatch(uint_least16_t venID, uint_least16_t devID) const;
     bool busLocationMatch(uint_least8_t bus, uint_least8_t dev, uint_least8_t func) const;
 #endif
@@ -216,9 +241,9 @@ enum
 {
     NV_STRAPS_HEADER_SIZE = BYTE_SIZE /* PCI BAR size */ + WORD_SIZE /* Option flags */ + QWORD_SIZE /* SetupVar CRC64 */,
     NV_STRAPS_CONFIG_SIZE = NV_STRAPS_HEADER_SIZE
-        + BYTE_SIZE + GPU_SELECTOR_SIZE * NvStraps_GPU_MAX_COUNT
-        + BYTE_SIZE + GPU_CONFIG_SIZE * NvStraps_GPU_MAX_COUNT
-        + BYTE_SIZE + BRIDGE_CONFIG_SIZE * (NvStraps_GPU_MAX_COUNT + 2u)
+        + BYTE_SIZE + (unsigned)(GPU_SELECTOR_SIZE) * (unsigned)(NvStraps_GPU_MAX_COUNT)
+        + BYTE_SIZE + (unsigned)(GPU_CONFIG_SIZE) * (unsigned)(NvStraps_GPU_MAX_COUNT)
+        + BYTE_SIZE + (unsigned)(BRIDGE_CONFIG_SIZE) * (unsigned)(NvStraps_GPU_MAX_COUNT + 2u)
 };
 
 #define NVSTRAPSCONFIG_BUFFERSIZE(config)       NV_STRAPS_CONFIG_SIZE
@@ -647,6 +672,10 @@ inline NvStraps_GPUConfig const *NvStrapsConfig::lookupGPUConfig(uint_least8_t b
 {
     return NvStrapsConfig_LookupGPUConfig(this, bus, dev, fn);
 }
+
+NvStrapsConfig &GetNvStrapsConfig(bool reload = false);
+void SaveNvStrapsConfig();
+void ShowNvStrapsConfig(std::function<void (std::wstring const &)> show);
 
 #endif          // defined(__cplusplus) && !defined(NVSTRAPS_DXE_DRIVER)
 
